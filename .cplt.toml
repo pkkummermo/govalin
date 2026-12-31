@@ -1,0 +1,3 @@
+[propose]
+# Tests start servers on random localhost ports, so a fixed port list cannot cover them.
+allow_localhost_any = true
