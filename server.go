@@ -498,6 +498,11 @@ func (server *App) rootHandlerFunc(w http.ResponseWriter, req *http.Request) {
 }
 
 func (server *App) logAccessLog(call *Call, durationInMS float64) {
+	path := call.URL().Path
+	if server.config.server.accessLogPath != nil {
+		path = server.config.server.accessLogPath(path)
+	}
+
 	// The call ID is deliberately logged as sent, unlike the other request-controlled
 	// values here — see ADR 0006.
 	slog.Info(
@@ -505,7 +510,7 @@ func (server *App) logAccessLog(call *Call, durationInMS float64) {
 		slog.String("id", call.ID()),
 		slog.String("method", call.Method()),
 		slog.Float64("duration_in_ms", durationInMS),
-		slog.String("path", logSafeValue(call.URL().Path)),
+		slog.String("path", logSafeValue(path)),
 		slog.Int("status", call.writtenStatus()),
 		slog.String(
 			"user_agent",
