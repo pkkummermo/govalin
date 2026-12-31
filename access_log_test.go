@@ -183,6 +183,86 @@ func TestAccessLogPathIsLoggedAsIsByDefault(t *testing.T) {
 	})
 }
 
+// TestAccessLogPathIsRewritten ensures a secret in the path stays out of the
+// log for a route that bypasses the lifecycle and for a path no route matches,
+// while the response still sees the path as it was requested.
+func TestAccessLogPathIsRewritten(t *testing.T) {
+	var buf syncBuffer
+	app := govalin.New(func(config *govalin.Config) {
+		config.EnableStartupLog(false)
+		config.AccessLogPath(func(path string) string {
+			return strings.ReplaceAll(path, "s3cret", "REDACTED")
+		})
+	})
+	app.HTTPServe("/calendar/{token}", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.URL.Path))
+	})
+	govalintest.Test(t, app, func(client *govalintest.Client) {
+		defer captureAccessLog(&buf)()
+
+		served := client.Get("/calendar/s3cret.ics")
+		notFound := client.Get("/unmatched/s3cret.ics")
+		time.Sleep(accessLogSettleTime)
+
+		log := buf.String()
+
+		assert.Contains(
+			t,
+			log,
+			"path=/calendar/REDACTED.ics ",
+			"The rewritten path should be logged for an HTTPServe route",
+		)
+		assert.Contains(
+			t,
+			log,
+			"path=/unmatched/REDACTED.ics ",
+			"The rewritten path should be logged for an unmatched path",
+		)
+		assert.NotContains(t, log, "s3cret", "The original path should not reach the log")
+		assert.Equal(t, "/calendar/s3cret.ics", served, "The handler should see the original path")
+		assert.Contains(
+			t,
+			notFound,
+			"/unmatched/s3cret.ics",
+			"The 404 body should name the original path",
+		)
+	})
+}
+
+// TestAccessLogSanitizesRewrittenPath ensures a rewrite, which may well return
+// parts of the request, does not get around the bound on logged values.
+func TestAccessLogSanitizesRewrittenPath(t *testing.T) {
+	var buf syncBuffer
+	app := govalin.New(func(config *govalin.Config) {
+		config.EnableStartupLog(false)
+		config.AccessLogPath(func(_ string) string {
+			return "/evil\n\x1bpath" + strings.Repeat("a", 1000)
+		})
+	})
+	govalintest.Test(t, app, func(client *govalintest.Client) {
+		defer captureAccessLog(&buf)()
+
+		client.Get("/test")
+		time.Sleep(accessLogSettleTime)
+
+		log := buf.String()
+
+		assert.Contains(
+			t,
+			log,
+			"path=/evilpath",
+			"Control characters should be dropped from the rewritten path",
+		)
+		assert.NotContains(
+			t,
+			log,
+			strings.Repeat("a", 1000),
+			"An oversized rewritten path should be truncated before it reaches the log",
+		)
+		assert.Contains(t, log, "…", "A truncated value should be marked as truncated")
+	})
+}
+
 // TestAccessLogSanitizesRequestDerivedValues covers the access log recording
 // values a client controls: nothing else caps them, so a request must not get
 // to decide how many bytes its log line costs.

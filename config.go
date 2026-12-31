@@ -28,6 +28,7 @@ type serverConfig struct {
 	maxMultipartSize    int64
 	shutdownTimeoutInMS int64
 	accessLogEnabled    bool
+	accessLogPath       func(path string) string
 	startupLogEnabled   bool
 	plugins             []Plugin
 	sessionsEnabled     bool
@@ -144,6 +145,17 @@ func (config *Config) ServerShutdownTimeout(timeout int64) *Config {
 // EnableAccessLog enables access logging for the server. Default is enabled.
 func (config *Config) EnableAccessLog(enabled bool) *Config {
 	config.server.accessLogEnabled = enabled
+	return config
+}
+
+// AccessLogPath sets a function that rewrites the request path before it is
+// access logged, for routes that carry a secret in the path.
+//
+// It gets the decoded path of every logged request, matched by a route or not,
+// and is called concurrently. Only the access log is affected, and the returned
+// path is still bounded in length and stripped of control characters.
+func (config *Config) AccessLogPath(rewrite func(path string) string) *Config {
+	config.server.accessLogPath = rewrite
 	return config
 }
 
