@@ -161,6 +161,28 @@ func TestAccessLogNotFoundIsLogged(t *testing.T) {
 	})
 }
 
+// TestAccessLogPathIsLoggedAsIsByDefault ensures the path is only rewritten for
+// an app that asks for it.
+func TestAccessLogPathIsLoggedAsIsByDefault(t *testing.T) {
+	var buf syncBuffer
+	app := newAccessLogApp(true, func(app *govalin.App) {
+		app.Get("/calendar/{token}", func(call *govalin.Call) { call.Text("govalin") })
+	})
+	govalintest.Test(t, app, func(client *govalintest.Client) {
+		defer captureAccessLog(&buf)()
+
+		client.Get("/calendar/s3cret.ics")
+		time.Sleep(accessLogSettleTime)
+
+		assert.Contains(
+			t,
+			buf.String(),
+			"path=/calendar/s3cret.ics ",
+			"The path should be logged as is when no rewrite is configured",
+		)
+	})
+}
+
 // TestAccessLogSanitizesRequestDerivedValues covers the access log recording
 // values a client controls: nothing else caps them, so a request must not get
 // to decide how many bytes its log line costs.
