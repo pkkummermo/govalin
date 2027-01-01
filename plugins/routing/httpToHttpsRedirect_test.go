@@ -11,6 +11,7 @@ import (
 	"github.com/pkkummermo/govalin/internal/http/headers"
 	"github.com/pkkummermo/govalin/plugins/routing"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // readBody reads and closes the response body, failing the test on error.
@@ -81,5 +82,35 @@ func TestRedirectOnExternalHost(t *testing.T) {
 
 		assert.Equal(t, 301, response.StatusCode)
 		assert.Equal(t, "https://govalin.io/govalin", response.Header.Get(headers.Location))
+	})
+}
+
+func TestHTTPToHTTPSPreservesRawQuery(t *testing.T) {
+	app := govalin.New(func(config *govalin.Config) {
+		config.Plugin(routing.NewHTTPtoHTTPS().RedirectLocalHost(true))
+	})
+
+	govalintest.Test(t, app, func(client *govalintest.Client) {
+		client.HTTP().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+		for _, tc := range []struct {
+			host   string
+			target string
+			status int
+		}{
+			{strings.TrimPrefix(client.Host, "http://"), "/search?q=govalin", http.StatusFound},
+			{"govalin.io", "/search%3Farchive?tag=a%20b&q=x%2fy&tag=c+d", http.StatusMovedPermanently},
+		} {
+			t.Run(tc.target, func(t *testing.T) {
+				req, err := http.NewRequest(http.MethodGet, tc.target, nil)
+				require.NoError(t, err)
+				req.Host = tc.host
+				response := client.Do(req)
+				defer func() { _ = response.Body.Close() }()
+
+				assert.Equal(t, tc.status, response.StatusCode)
+				assert.Equal(t, "https://"+tc.host+tc.target, response.Header.Get(headers.Location))
+			})
+		}
 	})
 }
