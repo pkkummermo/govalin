@@ -36,12 +36,10 @@ func (config *HTTPToHTTPSConfig) Apply(app *govalin.App) {
 
 		xForwardedProto := call.Header(headers.XForwardedProto)
 		if xForwardedProto == "http" || (xForwardedProto == "" && call.Raw.Req.TLS == nil) {
+			redirectURL := "https://" + callHost + call.URL().RequestURI()
+
 			// Temporary on localhost: a permanent redirect would stick in the browser's cache.
-			if isLocalhost {
-				call.Redirect("https://"+callHost+call.URL().Path, false)
-			} else {
-				call.Redirect("https://"+callHost+call.URL().Path, true)
-			}
+			call.Redirect(redirectURL, !isLocalhost)
 
 			return false
 		}
