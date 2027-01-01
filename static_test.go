@@ -2,10 +2,13 @@ package govalin_test
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -770,6 +773,19 @@ func TestStaticFolderPathTraversal(t *testing.T) {
 	})
 }
 
+func requireSymlink(t *testing.T, target, link string) {
+	t.Helper()
+
+	const windowsPrivilegeNotHeld = syscall.Errno(1314)
+	err := os.Symlink(target, link)
+	if runtime.GOOS == "windows" && errors.Is(err, windowsPrivilegeNotHeld) {
+		t.Skipf("Windows requires permission to create symbolic links: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStaticFolderSymlinkEscape(t *testing.T) {
 	outside := t.TempDir()
 	secret := filepath.Join(outside, "secret.txt")
@@ -784,8 +800,8 @@ func TestStaticFolderSymlinkEscape(t *testing.T) {
 
 	// A symlink is contained by the static root as a *path*, so path arithmetic
 	// alone accepts it; only resolving it against the root shows it leaves.
-	assert.Nil(t, os.Symlink(secret, filepath.Join(staticRoot, "escape.txt")))
-	assert.Nil(t, os.Symlink(outside, filepath.Join(staticRoot, "escape-dir")))
+	requireSymlink(t, secret, filepath.Join(staticRoot, "escape.txt"))
+	requireSymlink(t, outside, filepath.Join(staticRoot, "escape-dir"))
 
 	app := newTestApp()
 	app.Static("/static", func(_ *govalin.Call, staticConfig *govalin.StaticConfig) {

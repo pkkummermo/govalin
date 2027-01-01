@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -11,9 +12,17 @@ import (
 // budgets below hold for one Go version on one platform at a time: escape
 // analysis and inlining change between releases, and the static file shape
 // allocates differently per OS, so a run elsewhere fails on a difference that is
-// not a regression. CI runs this on the baseline toolchain on ubuntu, which is
-// where the numbers come from, the same way race detection is scoped.
+// not a regression. CI uses Ubuntu as the baseline. The static file case
+// has a separate measured budget on Windows/amd64.
 const perfGateEnv = "GOVALIN_PERF_GATE"
+
+func staticFileAllocationBudget() int {
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		return 49
+	}
+
+	return 35
+}
 
 // allocationBudget is what a request shape is allowed to allocate.
 //
@@ -82,7 +91,7 @@ var allocationBudgets = []allocationBudget{
 	{
 		name:    "static file",
 		target:  "/static/sub/test.html",
-		allowed: 35,
+		allowed: staticFileAllocationBudget(),
 		build: func(app *App) {
 			app.Static("/static", func(_ *Call, staticConfig *StaticConfig) {
 				staticConfig.WithStaticPath("internal/testdata/static")
