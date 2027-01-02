@@ -312,7 +312,11 @@ func (config *StaticConfig) EnableSPAMode(spaMode bool) *StaticConfig {
 // Add a static endpoint which will serve static files from the given path or bundled FS.
 func (server *App) Static(path string, staticHandlerFunc StaticHandlerFunc) *App {
 	// TODO: this doesn't feel right to override the path like this
-	normalizedPath := strings.TrimRight(path, "/*")
+	rawPath := server.currentFragment + "/" + strings.TrimRight(path, "/*")
+	for strings.Contains(rawPath, "//") {
+		rawPath = strings.ReplaceAll(rawPath, "//", "/")
+	}
+	normalizedPath := strings.TrimRight(rawPath, "/")
 	wildcardPath := normalizedPath + "/*"
 
 	// Outlives the per-request config, and is scoped to one mount, so the file name is key enough.
@@ -328,8 +332,8 @@ func (server *App) Static(path string, staticHandlerFunc StaticHandlerFunc) *App
 	}
 
 	// TODO: this should be handled by a single handler, not two
-	server.addMethod(http.MethodGet, server.currentFragment+normalizedPath+"/", staticGetHandler)
-	server.addMethod(http.MethodGet, server.currentFragment+wildcardPath, staticGetHandler)
+	server.addMethod(http.MethodGet, normalizedPath+"/", staticGetHandler)
+	server.addMethod(http.MethodGet, wildcardPath, staticGetHandler)
 
 	return server
 }
