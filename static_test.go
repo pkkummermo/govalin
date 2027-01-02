@@ -872,3 +872,86 @@ func TestStaticFolderSPAMode(t *testing.T) {
 		)
 	})
 }
+
+// TestStaticInsideRouteFragment covers a static mount registered below one or
+// more Route fragments: its host path must include the enclosing fragment so
+// files, the canonical mount-root redirect, and directories below the mount
+// all resolve the same way as a top-level mount.
+func TestStaticInsideRouteFragment(t *testing.T) {
+	bundle := fstest.MapFS{
+		"index.html":       &fstest.MapFile{Data: []byte("root shell")},
+		"x.js":             &fstest.MapFile{Data: []byte("console.log('ok')")},
+		"sub/index.html":   &fstest.MapFile{Data: []byte("sub index")},
+		"notes/readme.txt": &fstest.MapFile{Data: []byte("notes")},
+	}
+
+	app := newTestApp()
+	app.Route("/api", func() {
+		app.Static("/assets", func(_ *govalin.Call, staticConfig *govalin.StaticConfig) {
+			staticConfig.WithFS(bundle)
+		})
+	})
+	app.Route("/v1/", func() {
+		app.Route("/nested/", func() {
+			app.Static("/assets", func(_ *govalin.Call, staticConfig *govalin.StaticConfig) {
+				staticConfig.WithFS(bundle)
+			})
+		})
+	})
+	app.Route("/docs", func() {
+		app.Static("/", func(_ *govalin.Call, staticConfig *govalin.StaticConfig) {
+			staticConfig.WithFS(bundle)
+		})
+	})
+	app.Route("/disk", func() {
+		app.Static("/static", func(_ *govalin.Call, staticConfig *govalin.StaticConfig) {
+			staticConfig.WithStaticPath("internal/testdata/static")
+		})
+	})
+
+	govalintest.Test(t, app, func(client *govalintest.Client) {
+		for _, mount := range []string{"/api/assets", "/v1/nested/assets", "/docs"} {
+			assert.Equal(t, "console.log('ok')", client.Get(mount+"/x.js"), "File below %s should serve", mount)
+
+			root := client.GetResponse(mount + "/")
+			assert.Equal(t, http.StatusOK, root.StatusCode, "Canonical root of %s should serve", mount)
+			assert.Equal(t, "root shell", readBody(t, root), "Canonical root of %s should serve index.html", mount)
+			assert.NotEmpty(t, root.Header.Get("ETag"), "Canonical root of %s should carry a validator", mount)
+
+			assert.Equal(t, "sub index", client.Get(mount+"/sub/"), "Indexed directory below %s should serve", mount)
+			assert.Contains(t, client.Get(mount+"/notes/"), "readme.txt", "Directory listing below %s should resolve", mount)
+			assert.Contains(t, client.Get(mount+"/notes"), "readme.txt", "Redirect from slashless directory below %s should land on its listing", mount)
+		}
+
+		assert.Contains(t, client.Get("/disk/static/"), "Hello world", "Disk mount root inside Route should serve index.html")
+		assert.Contains(t, client.Get("/disk/static/sub/test.html"), "Sub hello world", "Disk file inside Route should serve")
+		assert.Contains(t, client.Get("/disk/static/sub"), "test.html", "Disk directory redirect inside Route should land on its listing")
+
+		client.HTTP().CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+
+		for _, mount := range []string{"/api/assets", "/v1/nested/assets", "/docs", "/disk/static"} {
+			redirect := client.GetResponse(mount + "?page=2")
+			assert.Equal(t, http.StatusMovedPermanently, redirect.StatusCode, "Slashless mount root of %s should redirect", mount)
+
+			location, locationErr := redirect.Location()
+			assert.Nil(t, locationErr, "Redirect from %s should carry a location", mount)
+			assert.Equal(t, mount+"/", location.Path, "Redirect from %s should target its canonical root", mount)
+			assert.Equal(t, "page=2", location.RawQuery, "Redirect from %s should keep the query string", mount)
+		}
+
+		dirRedirect := client.GetResponse("/api/assets/notes")
+		assert.Equal(t, http.StatusMovedPermanently, dirRedirect.StatusCode, "Slashless directory below mount should redirect")
+		dirLocation, dirLocationErr := dirRedirect.Location()
+		assert.Nil(t, dirLocationErr)
+		assert.Equal(t, "/api/assets/notes/", dirLocation.Path, "Directory redirect should point inside the mounted prefix")
+
+		fileRedirect := client.GetResponse("/api/assets/x.js/?page=2")
+		assert.Equal(t, http.StatusMovedPermanently, fileRedirect.StatusCode, "File asked for with trailing slash should redirect")
+		fileLocation, fileLocationErr := fileRedirect.Location()
+		assert.Nil(t, fileLocationErr)
+		assert.Equal(t, "/api/assets/x.js", fileLocation.Path, "File redirect should point at the file inside the mounted prefix")
+		assert.Equal(t, "page=2", fileLocation.RawQuery)
+	})
+}
